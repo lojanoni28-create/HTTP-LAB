@@ -1,245 +1,119 @@
-# Deployment and Verification Guide
+# Documentación de la Práctica: Seguridad en Apache2 y DNS
 
-## 1. Initial Deployment
+## 1. Despliegue del Entorno
+Para levantar y aprovisionar automáticamente las máquinas virtuales (`ns1.olimpo.test` en `192.168.57.10` y `mercurio.olimpo.test` en `192.168.57.11`), se ejecuta desde la raíz del proyecto:
 
-To start the virtual environment, execute the following command in the project root directory:
-
-```bash
-vagrant up
 ```
-
-This brings up both nodes: `dns` (`192.168.57.10`) and `web` (`192.168.57.11`).
-
----
-
-## 2. DNS Server Configuration (`ns1.olimpo.test`)
-
-Access the DNS machine:
-
-```bash
-vagrant ssh dns
-```
-
-### 2.1 Forwarding and DNSSEC (`/etc/bind/named.conf.options`)
-
-Ensure that the BIND options file includes Cloudflare (`1.1.1.1`) as forwarder and enforces DNSSEC validation:
-
-```named
-options {
-    directory "/var/cache/bind";
-
-    forwarders {
-        1.1.1.1;
-    };
-
-    dnssec-validation yes;
-    listen-on-v6 { any; };
-};
-```
-
-### 2.2 Zone Declaration (`/etc/bind/named.conf.local`)
-
-Declare direct and reverse master zones:
-
-```named
-zone "olimpo.test" {
-    type master;
-    file "/etc/bind/db.olimpo.test";
-};
-
-zone "57.168.192.in-addr.arpa" {
-    type master;
-    file "/etc/bind/db.192.168.57";
-};
-```
-
-### 2.3 Forward Zone File (`/etc/bind/db.olimpo.test`)
-
-Define authoritative NS records, A records for hosts, and CNAME aliases for the websites:
-
-```dns
-$TTL    604800
-@       IN      SOA     ns1.olimpo.test. admin.olimpo.test. (
-                              1         ; Serial
-                         604800         ; Refresh
-                          86400         ; Retry
-                        2419200         ; Expire
-                         604800 )       ; Negative Cache TTL
-;
-@       IN      NS      ns1.olimpo.test.
-ns1     IN      A       192.168.57.10
-mercurio IN     A       192.168.57.11
-
-; Aliases for virtual hosts
-apolo   IN      CNAME   mercurio.olimpo.test.
-atenea  IN      CNAME   mercurio.olimpo.test.
-```
-
-### 2.4 Reverse Zone File (`/etc/bind/db.192.168.57`)
-
-Configure PTR records for IP-to-hostname reverse lookups:
-
-```dns
-$TTL    604800
-@       IN      SOA     ns1.olimpo.test. admin.olimpo.test. (
-                              1         ; Serial
-                         604800         ; Refresh
-                          86400         ; Retry
-                        2419200         ; Expire
-                         604800 )       ; Negative Cache TTL
-;
-@       IN      NS      ns1.olimpo.test.
-10      IN      PTR     ns1.olimpo.test.
-11      IN      PTR     mercurio.olimpo.test.
-```
-
-### 2.5 Validation and Service Restart
-
-Validate syntax and restart the BIND9 service:
-
-```bash
-sudo named-checkconf
-sudo named-checkzone 57.168.192.in-addr.arpa /etc/bind/db.192.168.57
-sudo systemctl restart bind9
-```
-
-> ![](<Screenshot 2026-11-10 122757-1.png>) 
-> *(Shows `named-checkconf`, `named-checkzone` returning OK, and `systemctl restart bind9`)*
-
-Verify DNS queries locally with `dig`:
-
-```bash
-dig @127.0.0.1 apolo.olimpo.test +short
-dig @127.0.0.1 atenea.olimpo.test +short
-dig @127.0.0.1 -x 192.168.57.11 +short
-```
-
-> ![](<Screenshot 2026-11-10 122827-1.png>)  
-> *(Shows DNS lookups returning CNAME and PTR resolution for `mercurio.olimpo.test`)*
-
-Log out of the machine:
-
-```bash
-exit
+vagrant up --provision
 ```
 
 ---
 
-## 3. Web Server Configuration (`mercurio.olimpo.test`)
+## 2. Resolución DNS Directa e Inversa (`ns1.olimpo.test`)
+Para que Apache pueda aplicar restricciones basadas en nombres de dominio mediante la directiva `Require host`, el servidor DNS (`192.168.57.10`) resuelve tanto las consultas directas (`A` y `CNAME` en `olimpo.test.dns`) como las inversas (`PTR` en `192.168.57.dns`).
 
-Access the web machine:
+* **Zona directa (`olimpo.test`):** Define `ns1` (`192.168.57.10`), `mercurio` (`192.168.57.11`) y los alias `CNAME` `apolo` y `atenea`.
+* **Zona inversa (`57.168.192.in-addr.arpa`):** Incluye el registro `10 IN PTR ns1.olimpo.test.`.
 
-```bash
-vagrant ssh web
+### Verificación desde el servidor web (`mercurio`)
+Se comprueba con `dig` que `mercurio` resuelve `ns1.olimpo.test` hacia `192.168.57.10` y que la consulta inversa (`dig -x 192.168.57.10`) devuelve `ns1.olimpo.test.`:
+
+<img width="882" height="449" alt="Screenshot 2026-11-27 121350" src="https://github.com/user-attachments/assets/5de53b40-e998-4c80-ac78-5cdb966362f4" />
+
+<img width="1919" height="1079" alt="Screenshot 2026-12-01 132445" src="https://github.com/user-attachments/assets/6e5a42ba-cfaf-4f50-8dac-642bbc407968" />
+
+---
+
+## 3. Actividad 5: Protección de Directorio con `.htaccess` (Autenticación Basic)
+
+Se protege el directorio `/var/www/apolo.olimpo.test/privado` mediante autenticación básica delegada a un fichero `.htaccess`.
+
+### Configuración aplicada
+1. **VirtualHost (`apolo.olimpo.test.conf`):** Se habilita el uso de directivas de autenticación en `.htaccess` mediante `AllowOverride AuthConfig`:
+   ```
+   <Directory /var/www/apolo.olimpo.test/privado>
+       AllowOverride AuthConfig
+       Require all granted
+   </Directory>
+   ```
+2. **Fichero de credenciales (`/etc/apache2/.htpasswd-apolo`):** Se genera fuera del `DocumentRoot` cifrando la contraseña con *bcrypt* (`-B`) y asignando permisos `640` para `root:www-data`:
+   ```
+   sudo htpasswd -cB /etc/apache2/.htpasswd-apolo alumno
+   sudo chown root:www-data /etc/apache2/.htpasswd-apolo
+   sudo chmod 640 /etc/apache2/.htpasswd-apolo
+   ```
+3. **Fichero `.htaccess` (`/var/www/apolo.olimpo.test/privado/.htaccess`):**
+   ```
+   AuthType Basic
+   AuthName "Acceso privado de Apolo"
+   AuthUserFile /etc/apache2/.htpasswd-apolo
+   Require valid-user
+   ```
+
+### Validación de la autenticación básica
+<img width="1099" height="272" alt="Screenshot 2026-11-27 111221" src="https://github.com/user-attachments/assets/6efa2f4b-e61b-4706-85d5-16a7787324b9" />
+
+<img width="1110" height="623" alt="Screenshot 2026-11-27 111445" src="https://github.com/user-attachments/assets/459f89ff-ebda-4729-848f-67b40cd2e968" />
+
+<img width="1108" height="464" alt="Screenshot 2026-11-27 120542" src="https://github.com/user-attachments/assets/d45f02c3-7438-4e7a-93a3-2e91f42703e5" />
+
+---
+
+## 4. Actividad 6: Restricción de Acceso por Dirección IP (`/solo-ip`)
+
+Se restringe el acceso al directorio `/var/www/apolo.olimpo.test/solo-ip` para denegar peticiones procedentes de la máquina anfitriona (`192.168.57.1`), manteniendo el acceso permitido para el resto de equipos de la red (como `ns1.olimpo.test` en `192.168.57.10`).
+
+### Configuración en `apolo.olimpo.test.conf`
 ```
-
-### 3.1 DNS Resolver Verification
-
-Verify that `/etc/resolv.conf` targets `192.168.57.10`:
-
-```bash
-cat /etc/resolv.conf
-```
-
-> ![](<Screenshot 2026-11-10 123301-1.png>)  
-> *(Shows `domain olimpo.test`, `search olimpo.test`, and `nameserver 192.168.57.10`)*
-
-### 3.2 Virtual Host Configurations
-
-#### Apolo (`/etc/apache2/sites-available/apolo.olimpo.test.conf`)
-
-```apache
-<VirtualHost *:80>
-    ServerName apolo.olimpo.test
-    DocumentRoot /var/www/apolo.olimpo.test
-
-    <Directory /var/www/apolo.olimpo.test>
-        Options +Indexes +FollowSymLinks
-        AllowOverride None
+<Directory /var/www/apolo.olimpo.test/solo-ip>
+    <RequireAll>
         Require all granted
-    </Directory>
-
-    ErrorDocument 403 "You do not have permission to access apolo.olimpo.test"
-    ErrorDocument 404 /messages/404.html
-
-    ErrorLog ${APACHE_LOG_DIR}/apolo.olimpo.test.error.log
-    CustomLog ${APACHE_LOG_DIR}/apolo.olimpo.test.access.log combined
-</VirtualHost>
+        Require not ip 192.168.57.1
+    </RequireAll>
+</Directory>
 ```
 
-#### Atenea (`/etc/apache2/sites-available/atenea.olimpo.test.conf`)
+### Validación de acceso
+* **Desde el Host Windows (`192.168.57.1`):** Apache identifica la IP origen en `apolo.olimpo.test.access.log` y devuelve `403 Forbidden`:
 
-```apache
-<VirtualHost *:80>
-    ServerName atenea.olimpo.test
-    DocumentRoot /var/www/atenea.olimpo.test
+<img width="1919" height="1079" alt="Screenshot 2026-12-01 132120" src="https://github.com/user-attachments/assets/e180654e-1061-4eab-9ba4-00422cc67c95" />
 
-    <Directory /var/www/atenea.olimpo.test>
-        Options -Indexes +FollowSymLinks
-        AllowOverride None
-        Require all granted
-    </Directory>
+* **Desde el Servidor DNS (`192.168.57.10`):** Al no coincidir con la IP denegada, Apache responde con `200 OK`:
 
-    ErrorDocument 403 "You do not have permission to access atenea.olimpo.test"
-    ErrorDocument 404 /messages/404.html
-
-    ErrorLog ${APACHE_LOG_DIR}/atenea.olimpo.test.error.log
-    CustomLog ${APACHE_LOG_DIR}/atenea.olimpo.test.access.log combined
-</VirtualHost>
-```
-
-### 3.3 Enabling Sites and Reloading Apache
-
-Enable both virtual hosts and reload the Apache service:
-
-```bash
-sudo a2ensite apolo.olimpo.test.conf
-sudo a2ensite atenea.olimpo.test.conf
-sudo apache2ctl configtest
-sudo systemctl reload apache2
-```
-
-> ![](<Screenshot 2026-11-10 123832-1.png>) 
-> *(Shows `a2ensite` enabling both configs, `Syntax OK`, and service reload)*
+<img width="1113" height="630" alt="Screenshot 2026-12-01 132239" src="https://github.com/user-attachments/assets/57075d47-2310-48cc-96b5-871e71fdce6c" />
 
 ---
 
-## 4. Verification from Host Machine (Windows 11)
+## 5. Actividad 7: Restricción de Acceso por Dominio (`/solo-dominio`)
 
-### 4.1 Host File Configuration
+Se configura el directorio `/var/www/apolo.olimpo.test/solo-dominio` para rechazar peticiones procedentes de clientes pertenecientes al dominio `olimpo.test`.
 
-To enable domain resolution from the Windows 11 host, append the following records to `C:\Windows\System32\drivers\etc\hosts`:
-
-```text
-192.168.57.11 apolo.olimpo.test
-192.168.57.11 atenea.olimpo.test
+### Configuración en `apolo.olimpo.test.conf`
+```
+<Directory /var/www/apolo.olimpo.test/solo-dominio>
+    <RequireAll>
+        Require all granted
+        Require not host olimpo.test
+    </RequireAll>
+</Directory>
 ```
 
-> ![](<Screenshot 2026-11-10 124141-1.png>)
-> *(Shows `hosts` file configuration inside VS Code)*
+### Validación de acceso
+* **Desde el Servidor DNS (`ns1.olimpo.test` - `192.168.57.10`):** Apache realiza la resolución inversa de `192.168.57.10`, comprueba que pertenece a `olimpo.test` y devuelve `403 Forbidden`:
 
-### 4.2 Browser Verification Tests
+<img width="1919" height="1079" alt="Screenshot 2026-12-01 132557" src="https://github.com/user-attachments/assets/aedae894-83f9-4389-9aad-0881911b613a" />
 
-#### Test 1: Apolo Root Directory (`http://apolo.olimpo.test`)
-Because indexing is enabled (`Options +Indexes`) and no index file exists, the directory listing is displayed.
+* **Desde el Host Windows (`192.168.57.1`):** Al no pertenecer al dominio `olimpo.test`, la petición recibe `200 OK` y muestra el contenido de `index.html`:
 
-> ![](<Screenshot 2026-11-10 124237-1.png>)  
-> *(Shows browser displaying "Index of /" with `apolo.html`, `apolo1.txt`, and `apolo2.txt`)*
+<img width="1109" height="238" alt="Screenshot 2026-12-01 132728" src="https://github.com/user-attachments/assets/4771ffef-f524-4b02-92a4-b70e8bcbe43a" />
 
-#### Test 2: Atenea Specific Resource (`http://atenea.olimpo.test/atenea.html`)
-The resource exists and permissions are granted, rendering the page content.
+---
 
-> ![](<Screenshot 2026-11-10 131918-1.png>)  
-> *(Shows browser displaying "Atenea site")*
+## 6. Pruebas Automatizadas con HURL
+Las validaciones desde el equipo anfitrión se automatizan en `test-apolo.en.hurl` ejecutando:
 
-#### Test 3: Atenea Root Directory Forbidden (`http://atenea.olimpo.test`)
-Because directory indexing is disabled (`Options -Indexes`) and no index file exists, Apache denies access and returns the custom 403 error string.
+```
+hurl --test test-apolo.en.hurl
+```
 
-> ![](<Screenshot 2026-11-10 124316-1.png>) 
-> *(Shows browser displaying "You do not have permission to access atenea.olimpo.test")*
-
-#### Test 4: Atenea Missing Resource (`http://atenea.olimpo.test/index.html`)
-Because `index.html` does not exist, the custom 404 handler serves `/messages/404.html`.
-
-> ![](<Screenshot 2026-11-10 131907-1.png>)  
-> *(Shows browser displaying "Resource not found on atenea.olimpo.test")*
+Verificando los códigos de estado esperados (`401` sin credenciales y `200` con autenticación básica en `/privado/`, `403` en `/solo-ip/` y `200` en `/solo-dominio/`).
