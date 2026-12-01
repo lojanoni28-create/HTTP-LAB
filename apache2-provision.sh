@@ -27,3 +27,9 @@ a2ensite atenea.olimpo.test.conf
 # tu código aquí
 systemctl restart apache2
 systemctl status apache2
+
+
+htpasswd -cbB /etc/apache2/.htpasswd-apolo alumno usuario
+chown root:www-data /etc/apache2/.htpasswd-apolo
+chmod 640 /etc/apache2/.htpasswd-apolo
+
