@@ -1,119 +1,132 @@
-# Documentación de la Práctica: Seguridad en Apache2 y DNS
+# Documentación: Configuración de Acceso Web Seguro (HTTPS)
 
-## 1. Despliegue del Entorno
-Para levantar y aprovisionar automáticamente las máquinas virtuales (`ns1.olimpo.test` en `192.168.57.10` y `mercurio.olimpo.test` en `192.168.57.11`), se ejecuta desde la raíz del proyecto:
+En este documento se detalla paso a paso el proceso de configuración del servidor web seguro **Apache2** con **SSL/TLS** en la máquina `mercurio.olimpo.test` (`192.168.57.11`), junto con las evidencias de verificación de cada fase.
+
+---
+
+## 1. Pre-requisitos y configuración del cortafuegos (UFW)
+
+Partiendo de la infraestructura del laboratorio anterior completamente funcional (servidor DNS `ns1.olimpo.test` y servidor web Apache en `mercurio.olimpo.test`), se instala y habilita el cortafuegos **UFW** permitiendo únicamente las conexiones entrantes por **SSH** (`22/tcp`) y el perfil **Apache Full** (puertos `80/tcp` y `443/tcp`).
 
 ```
-vagrant up --provision
+sudo apt install ufw
+sudo ufw allow ssh
+sudo ufw allow "Apache Full"
+sudo ufw enable
+sudo ufw status
+```
+
+<img width="1113" height="216" alt="Screenshot 2026-12-04 093343" src="https://github.com/user-attachments/assets/2c39c0c6-92ab-4537-9d05-6eb96fac4965" />
+
+---
+
+## 2. Creación del certificado SSL autofirmado
+
+### 2.1. Generación de certificado SSL básico
+En primer lugar, se genera un certificado digital autofirmado bajo el estándar X.509 con una clave privada RSA de 2048 bits mediante **OpenSSL**, introduciendo de forma interactiva los campos identificativos (*Distinguished Name*) con el *Common Name* comodín `*.olimpo.test`:
+
+```
+sudo openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+  -keyout /etc/ssl/private/olimpo.key \
+  -out /etc/ssl/certs/olimpo.test.crt
+```
+
+<img width="1119" height="632" alt="Screenshot 2026-12-04 095402" src="https://github.com/user-attachments/assets/dba54e61-d184-4fdc-b2a1-641cd74733f8" />
+
+### 2.2. Generación de certificado con extensión SAN (`olimpo.cnf`)
+Dado que los navegadores actuales exigen la extensión **Subject Alternative Name (SAN)** para validar los nombres de dominio sin errores adicionales, se define el archivo de configuración `olimpo.cnf` (y su equivalente para `atenea.cnf`) con las entradas DNS comodín y se genera el par clave/certificado en un único paso:
+
+```
+[req]
+default_bits       = 2048
+prompt             = no
+default_md         = sha256
+req_extensions     = req_ext
+x509_extensions    = v3_ca
+distinguished_name = dn
+
+[dn]
+C  = ES
+ST = Andalucía
+L  = Granada
+O  = Olimpo SA
+OU = OlimpoDev
+CN = *.olimpo.test
+
+[req_ext]
+subjectAltName = @alt_names
+
+[v3_ca]
+subjectAltName = @alt_names
+
+[alt_names]
+DNS.1 = *.olimpo.test
+DNS.2 = olimpo.test
+```
+
+Ejecución del comando utilizando el archivo de configuración:
+
+```
+sudo openssl req -x509 -nodes -days 825 -newkey rsa:2048 \
+  -keyout /etc/ssl/private/olimpo.test.key \
+  -out /etc/ssl/certs/olimpo.test.crt \
+  -config olimpo.cnf
+```
+
+<img width="1110" height="398" alt="Screenshot 2026-12-04 095948" src="https://github.com/user-attachments/assets/0d48502c-5dde-4ab9-a3c0-66a1eb549fea" />
+
+### 2.3. Verificación del Subject Alternative Name (SAN)
+Antes de asociar el certificado a Apache, se inspecciona su contenido para confirmar que las entradas SAN quedaron grabadas correctamente:
+
+```
+openssl x509 -in /etc/ssl/certs/olimpo.test.crt -noout -text | grep -A 2 "Subject Alternative Name"
+```
+
+<img width="1107" height="102" alt="Screenshot 2026-12-04 100021" src="https://github.com/user-attachments/assets/e5dc1476-99c7-4434-8113-2bd5b72f2dbb" />
+
+---
+
+## 3. Asegurar los ficheros de claves
+
+Para proteger la clave privada frente a accesos no autorizados, se ajustan los propietarios y permisos restrictivos tanto de la clave como del certificado público:
+
+```
+sudo chown root:ssl-cert /etc/ssl/private/olimpo.test.key
+sudo chmod 640 /etc/ssl/private/olimpo.test.key
+sudo chown root:root /etc/ssl/certs/olimpo.test.crt
+sudo chmod 644 /etc/ssl/certs/olimpo.test.crt
 ```
 
 ---
 
-## 2. Resolución DNS Directa e Inversa (`ns1.olimpo.test`)
-Para que Apache pueda aplicar restricciones basadas en nombres de dominio mediante la directiva `Require host`, el servidor DNS (`192.168.57.10`) resuelve tanto las consultas directas (`A` y `CNAME` en `olimpo.test.dns`) como las inversas (`PTR` en `192.168.57.dns`).
+## 4. Configuración de Apache para usar SSL y redirección HTTP → HTTPS
 
-* **Zona directa (`olimpo.test`):** Define `ns1` (`192.168.57.10`), `mercurio` (`192.168.57.11`) y los alias `CNAME` `apolo` y `atenea`.
-* **Zona inversa (`57.168.192.in-addr.arpa`):** Incluye el registro `10 IN PTR ns1.olimpo.test.`.
+Se crean los ficheros de configuración seguros para el puerto `443` (`apolo.olimpo.test.ssl.conf` y `atenea.olimpo.test.ssl.conf`) activando `SSLEngine on`, enlazando los ficheros `/etc/ssl/certs/olimpo.test.crt` y `/etc/ssl/private/olimpo.test.key`, y forzando `SSLRequireSSL` en sus directorios raíz.
 
-### Verificación desde el servidor web (`mercurio`)
-Se comprueba con `dig` que `mercurio` resuelve `ns1.olimpo.test` hacia `192.168.57.10` y que la consulta inversa (`dig -x 192.168.57.10`) devuelve `ns1.olimpo.test.`:
+Asimismo, se modifican los VirtualHosts del puerto `80` (`apolo.olimpo.test.conf` y `atenea.olimpo.test.conf`) añadiendo la directiva `Redirect / https://<dominio>/` para redirigir automáticamente todo el tráfico HTTP sin cifrar hacia HTTPS.
 
-<img width="882" height="449" alt="Screenshot 2026-11-27 121350" src="https://github.com/user-attachments/assets/5de53b40-e998-4c80-ac78-5cdb966362f4" />
+A continuación, se habilita el módulo `ssl`, se activan los nuevos sitios seguros, se verifica la sintaxis de Apache y se recarga el servicio:
 
-<img width="1919" height="1079" alt="Screenshot 2026-12-01 132445" src="https://github.com/user-attachments/assets/6e5a42ba-cfaf-4f50-8dac-642bbc407968" />
+```
+sudo a2enmod ssl
+sudo a2ensite apolo.olimpo.test.ssl.conf
+sudo a2ensite atenea.olimpo.test.ssl.conf
+sudo apache2ctl configtest
+sudo systemctl reload apache2
+```
+
+<img width="1109" height="273" alt="Screenshot 2026-12-04 102150" src="https://github.com/user-attachments/assets/e08fa001-f200-4f33-b713-ed5ffb922051" />
 
 ---
 
-## 3. Actividad 5: Protección de Directorio con `.htaccess` (Autenticación Basic)
+## 5. Verificación de acceso seguro en el navegador
 
-Se protege el directorio `/var/www/apolo.olimpo.test/privado` mediante autenticación básica delegada a un fichero `.htaccess`.
+Al acceder a ambos sitios web mediante el navegador (tanto escribiendo `https://` directamente como entrando por `http://` y comprobando la redirección automática), se muestra la advertencia esperada (`NET::ERR_CERT_AUTHORITY_INVALID`) al tratarse de un certificado autofirmado no emitido por una Autoridad Certificadora pública de confianza, confirmando que el servidor entrega el certificado correctamente.
 
-### Configuración aplicada
-1. **VirtualHost (`apolo.olimpo.test.conf`):** Se habilita el uso de directivas de autenticación en `.htaccess` mediante `AllowOverride AuthConfig`:
-   ```
-   <Directory /var/www/apolo.olimpo.test/privado>
-       AllowOverride AuthConfig
-       Require all granted
-   </Directory>
-   ```
-2. **Fichero de credenciales (`/etc/apache2/.htpasswd-apolo`):** Se genera fuera del `DocumentRoot` cifrando la contraseña con *bcrypt* (`-B`) y asignando permisos `640` para `root:www-data`:
-   ```
-   sudo htpasswd -cB /etc/apache2/.htpasswd-apolo alumno
-   sudo chown root:www-data /etc/apache2/.htpasswd-apolo
-   sudo chmod 640 /etc/apache2/.htpasswd-apolo
-   ```
-3. **Fichero `.htaccess` (`/var/www/apolo.olimpo.test/privado/.htaccess`):**
-   ```
-   AuthType Basic
-   AuthName "Acceso privado de Apolo"
-   AuthUserFile /etc/apache2/.htpasswd-apolo
-   Require valid-user
-   ```
+### 5.1. Acceso a `https://apolo.olimpo.test`
 
-### Validación de la autenticación básica
-<img width="1099" height="272" alt="Screenshot 2026-11-27 111221" src="https://github.com/user-attachments/assets/6efa2f4b-e61b-4706-85d5-16a7787324b9" />
+<img width="1919" height="1079" alt="Screenshot 2026-12-05 175415" src="https://github.com/user-attachments/assets/9711d08b-b311-41e9-9d5c-3f6b404c13a0" />
 
-<img width="1110" height="623" alt="Screenshot 2026-11-27 111445" src="https://github.com/user-attachments/assets/459f89ff-ebda-4729-848f-67b40cd2e968" />
+### 5.2. Acceso a `https://atenea.olimpo.test`
 
-<img width="1108" height="464" alt="Screenshot 2026-11-27 120542" src="https://github.com/user-attachments/assets/d45f02c3-7438-4e7a-93a3-2e91f42703e5" />
-
----
-
-## 4. Actividad 6: Restricción de Acceso por Dirección IP (`/solo-ip`)
-
-Se restringe el acceso al directorio `/var/www/apolo.olimpo.test/solo-ip` para denegar peticiones procedentes de la máquina anfitriona (`192.168.57.1`), manteniendo el acceso permitido para el resto de equipos de la red (como `ns1.olimpo.test` en `192.168.57.10`).
-
-### Configuración en `apolo.olimpo.test.conf`
-```
-<Directory /var/www/apolo.olimpo.test/solo-ip>
-    <RequireAll>
-        Require all granted
-        Require not ip 192.168.57.1
-    </RequireAll>
-</Directory>
-```
-
-### Validación de acceso
-* **Desde el Host Windows (`192.168.57.1`):** Apache identifica la IP origen en `apolo.olimpo.test.access.log` y devuelve `403 Forbidden`:
-
-<img width="1919" height="1079" alt="Screenshot 2026-12-01 132120" src="https://github.com/user-attachments/assets/e180654e-1061-4eab-9ba4-00422cc67c95" />
-
-* **Desde el Servidor DNS (`192.168.57.10`):** Al no coincidir con la IP denegada, Apache responde con `200 OK`:
-
-<img width="1113" height="630" alt="Screenshot 2026-12-01 132239" src="https://github.com/user-attachments/assets/57075d47-2310-48cc-96b5-871e71fdce6c" />
-
----
-
-## 5. Actividad 7: Restricción de Acceso por Dominio (`/solo-dominio`)
-
-Se configura el directorio `/var/www/apolo.olimpo.test/solo-dominio` para rechazar peticiones procedentes de clientes pertenecientes al dominio `olimpo.test`.
-
-### Configuración en `apolo.olimpo.test.conf`
-```
-<Directory /var/www/apolo.olimpo.test/solo-dominio>
-    <RequireAll>
-        Require all granted
-        Require not host olimpo.test
-    </RequireAll>
-</Directory>
-```
-
-### Validación de acceso
-* **Desde el Servidor DNS (`ns1.olimpo.test` - `192.168.57.10`):** Apache realiza la resolución inversa de `192.168.57.10`, comprueba que pertenece a `olimpo.test` y devuelve `403 Forbidden`:
-
-<img width="1919" height="1079" alt="Screenshot 2026-12-01 132557" src="https://github.com/user-attachments/assets/aedae894-83f9-4389-9aad-0881911b613a" />
-
-* **Desde el Host Windows (`192.168.57.1`):** Al no pertenecer al dominio `olimpo.test`, la petición recibe `200 OK` y muestra el contenido de `index.html`:
-
-<img width="1109" height="238" alt="Screenshot 2026-12-01 132728" src="https://github.com/user-attachments/assets/4771ffef-f524-4b02-92a4-b70e8bcbe43a" />
-
----
-
-## 6. Pruebas Automatizadas con HURL
-Las validaciones desde el equipo anfitrión se automatizan en `test-apolo.en.hurl` ejecutando:
-
-```
-hurl --test test-apolo.en.hurl
-```
-
-Verificando los códigos de estado esperados (`401` sin credenciales y `200` con autenticación básica en `/privado/`, `403` en `/solo-ip/` y `200` en `/solo-dominio/`).
+<img width="1919" height="1079" alt="Screenshot 2026-12-05 175410" src="https://github.com/user-attachments/assets/baef7d6f-40ac-4bd1-a56b-d749662dab81" />
