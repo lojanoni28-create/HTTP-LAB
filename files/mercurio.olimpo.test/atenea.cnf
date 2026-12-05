@@ -1,0 +1,21 @@
+[ req ]
+default_bits = 2048
+default_keyfile = /etc/ssl/private/atenea.test.key
+distinguished_name = req_distinguished_name
+x509_extensions = v3_req
+prompt = no
+[ req_distinguished_name ]
+countryName = ES
+stateOrProvinceName = Andalucia
+localityName = Granada
+organizationName = Atenea SA
+organizationalUnitName = AteneaDev
+commonName = *.atenea.test
+emailAddress = webmaster@atenea.test
+[ v3_req ]
+basicConstraints = CA:FALSE
+keyUsage = nonRepudiation, digitalSignature, keyEncipherment
+subjectAltName = @alt_names
+[ alt_names ]
+DNS.1 = *.atenea.test
+DNS.2 = atenea.test
