@@ -1,42 +1,42 @@
-# Acceso Web Seguro (HTTPS) en Apache
+# Secure Web Access (HTTPS) in Apache
 
-Práctica de configuración de un servidor web seguro mediante **HTTPS** en Apache2 sobre una infraestructura automatizada con **Vagrant** y **VirtualBox**.
+Practice on configuring a secure web server using **HTTPS** in Apache2 over an automated infrastructure with **Vagrant** and **VirtualBox**.
 
-## Descripción de la actividad
+## Activity Description
 
-El objetivo de esta práctica es habilitar comunicaciones cifradas en el servidor web **Apache** utilizando certificados digitales autofirmados generados con **OpenSSL** (incluyendo extensiones SAN para soporte *wildcard* y dominios específicos). Además, se asegura el servidor mediante el cortafuegos **UFW**, se protegen los permisos de las claves privadas y se establece una redirección automática de todo el tráfico HTTP (`80/TCP`) hacia HTTPS (`443/TCP`).
+The objective of this practice is to enable encrypted communications on the **Apache** web server using self-signed digital certificates generated with **OpenSSL** (including SAN extensions for *wildcard* support and specific domains). Additionally, the server is secured using the **UFW** firewall, private key permissions are protected, and an automatic redirection of all HTTP (`80/TCP`) traffic to HTTPS (`443/TCP`) is established.
 
-## Escenario de red e infraestructura
+## Network Scenario and Infrastructure
 
-El laboratorio despliega dos máquinas virtuales basadas en `debian/bookworm64` conectadas a través de una red privada:
+The lab deploys two virtual machines based on `debian/bookworm64` connected via a private network:
 
-| Máquina | Hostname | Dirección IP | Servicios principales |
+| Machine | Hostname | IP Address | Main Services |
 | :--- | :--- | :--- | :--- |
-| `dns` | `ns1.olimpo.test` | `192.168.57.10` | Servidor DNS (**BIND9**) autoritativo para la zona `olimpo.test` |
-| `web` | `mercurio.olimpo.test` | `192.168.57.11` | Servidor Web (**Apache2 + mod_ssl**) y Cortafuegos (**UFW**) |
+| `dns` | `ns1.olimpo.test` | `192.168.57.10` | Authoritative DNS Server (**BIND9**) for the `olimpo.test` zone |
+| `web` | `mercurio.olimpo.test` | `192.168.57.11` | Web Server (**Apache2 + mod_ssl**) and Firewall (**UFW**) |
 
-### Sitios virtuales configurados
+### Configured Virtual Hosts
 
-* **Apolo:** [`https://apolo.olimpo.test`](https://apolo.olimpo.test) — Redirección automática desde `http://apolo.olimpo.test`
-* **Atenea:** [`https://atenea.olimpo.test`](https://atenea.olimpo.test) — Redirección automática desde `http://atenea.olimpo.test`
+- **Apolo:** [`https://apolo.olimpo.test`](https://apolo.olimpo.test) — Automatic redirection from `http://apolo.olimpo.test`
+- **Atenea:** [`https://atenea.olimpo.test`](https://atenea.olimpo.test) — Automatic redirection from `http://atenea.olimpo.test`
 
-## Requisitos previos
+## Prerequisites
 
-Para desplegar y probar este entorno en local es necesario contar con:
+To deploy and test this environment locally, the following are required:
 
-* **VirtualBox** (proveedor de virtualización).
-* **Vagrant** (orquestación y aprovisionamiento de las máquinas virtuales).
-* **Git** (control de versiones).
-* **Hurl** *(opcional)*, para ejecutar los tests automatizados de verificación HTTP/HTTPS.
+- **VirtualBox** (virtualization provider).
+- **Vagrant** (orchestration and provisioning of virtual machines).
+- **Git** (version control).
+- **Hurl** *(optional)*, to run automated HTTP/HTTPS verification tests.
 
-## Estructura del repositorio
+## Repository Structure
 
 ```
 .
-├── doc/                                    # Documentación detallada paso a paso y capturas
+├── doc/                                    # Step-by-step detailed documentation and screenshots
 │   └── README.md
-├── files/                                  # Archivos de configuración y sitios web
-│   ├── apolo.olimpo.test/                  # DocumentRoot del sitio virtual Apolo
+├── files/                                  # Configuration files and websites
+│   ├── apolo.olimpo.test/                  # DocumentRoot of the Apolo virtual host
 │   │   ├── messages/
 │   │   ├── privado/
 │   │   ├── solo-dominio/
@@ -45,12 +45,12 @@ Para desplegar y probar este entorno en local es necesario contar con:
 │   │   ├── apolo1.txt
 │   │   ├── apolo2.txt
 │   │   └── index.html
-│   ├── atenea.olimpo.test/                 # DocumentRoot del sitio virtual Atenea
+│   ├── atenea.olimpo.test/                 # DocumentRoot of the Atenea virtual host
 │   │   ├── messages/
 │   │   ├── atenea.html
 │   │   ├── atenea1.txt
 │   │   └── atenea2.txt
-│   ├── mercurio.olimpo.test/               # Configuraciones de Apache y plantillas OpenSSL
+│   ├── mercurio.olimpo.test/               # Apache configurations and OpenSSL templates
 │   │   ├── apache2.conf
 │   │   ├── apolo.olimpo.test.conf
 │   │   ├── apolo.olimpo.test.ssl.conf
@@ -60,7 +60,7 @@ Para desplegar y probar este entorno en local es necesario contar con:
 │   │   ├── atenea.olimpo.test.ssl.conf
 │   │   ├── olimpo.cnf
 │   │   └── resolv.conf
-│   └── ns1.olimpo.test/                    # Archivos de zona y configuración DNS (BIND9)
+│   └── ns1.olimpo.test/                    # Zone files and DNS configuration (BIND9)
 │       ├── 192.168.57.dns
 │       ├── named
 │       ├── named.conf.local
@@ -68,7 +68,8 @@ Para desplegar y probar este entorno en local es necesario contar con:
 │       ├── olimpo.test.dns
 │       └── resolv.conf
 ├── .gitignore
-├── apache2-provision.sh                    # Script de aprovisionamiento automático del servidor web
-├── dns-provision.sh                        # Script de aprovisionamiento automático del servidor DNS
-├── Vagrantfile                             # Definición de red, carpetas sincronizadas y VMs
-└── README.md                               # Documentación general del repositorio
+├── apache2-provision.sh                    # Automatic provisioning script for the web server
+├── dns-provision.sh                        # Automatic provisioning script for the DNS server
+├── Vagrantfile                             # Network definition, synced folders, and VMs
+└── README.md                               # General repository documentation
+```
