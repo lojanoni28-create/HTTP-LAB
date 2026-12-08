@@ -1,132 +1,140 @@
-# Documentation: Secure Web Access (HTTPS) Configuration
+# Technical Documentation: Apache2 Monitoring Tests
 
-This document details step-by-step the configuration process of the **Apache2** secure web server with **SSL/TLS** on the `mercurio.olimpo.test` (`192.168.57.11`) machine, along with the verification evidence for each phase.
+This document details the tests performed on the `mercurio` server to monitor the `apolo.olimpo.test` virtual host, along with the results obtained in each section.
 
----
+> **Note on images:** Save your screenshots inside a folder named `img/` using the indicated filenames (or update the paths inside the parentheses to match your actual filenames) so they render properly on GitHub.
 
-## 1. Prerequisites and Firewall Configuration (UFW)
+## 1. Key Monitoring Metrics
 
-Starting from the fully functional infrastructure of the previous lab (DNS server `ns1.olimpo.test` and Apache web server on `mercurio.olimpo.test`), the **UFW** firewall is installed and enabled, allowing only incoming connections via **SSH** (`22/tcp`) and the **Apache Full** profile (ports `80/tcp` and `443/tcp`).
+### 1.1. Request Throughput and HTTP Status Codes
 
-```
-sudo apt install ufw
-sudo ufw allow ssh
-sudo ufw allow "Apache Full"
-sudo ufw enable
-sudo ufw status
-```
-
-<img width="1113" height="216" alt="Screenshot 2026-12-04 093343" src="https://github.com/user-attachments/assets/2c39c0c6-92ab-4537-9d05-6eb96fac4965" />
-
----
-
-## 2. Creation of the Self-Signed SSL Certificate
-
-### 2.1. Generation of a Basic SSL Certificate
-First, a self-signed digital certificate under the X.509 standard with a 2048-bit RSA private key is generated using **OpenSSL**, interactively entering the identifying fields (*Distinguished Name*) with the wildcard *Common Name* `*.olimpo.test`:
+To determine which HTTP response codes the server is returning and in what proportion, the ninth field of the access log is parsed:
 
 ```
-sudo openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-  -keyout /etc/ssl/private/olimpo.key \
-  -out /etc/ssl/certs/olimpo.test.crt
+sudo awk '{print $9}' /var/log/apache2/apolo.olimpo.test.access.log | sort | uniq -c | sort -nr | head -10
 ```
 
-<img width="1119" height="632" alt="Screenshot 2026-12-04 095402" src="https://github.com/user-attachments/assets/dba54e61-d184-4fdc-b2a1-641cd74733f8" />
+* **Observed result:** `1` response with status code `404` (corresponding to the browser's automatic `/favicon.ico` request) and `1` response with status code `200` (successful request to the root `/`) are recorded.
 
-### 2.2. Generation of a Certificate with SAN Extension (`olimpo.cnf`)
-Since modern browsers require the **Subject Alternative Name (SAN)** extension to validate domain names without additional errors, the `olimpo.cnf` configuration file (and its equivalent for `atenea.cnf`) is defined with the wildcard DNS entries, and the key/certificate pair is generated in a single step:
+<img width="1108" height="98" alt="Screenshot 2026-12-08 200335" src="https://github.com/user-attachments/assets/4436bdc4-08b2-4fbd-a8fd-2407c0b86502" />
 
-```
-[req]
-default_bits       = 2048
-prompt             = no
-default_md         = sha256
-req_extensions     = req_ext
-x509_extensions    = v3_ca
-distinguished_name = dn
+### 1.2. Active Connections
 
-[dn]
-C  = ES
-ST = Andalucía
-L  = Granada
-O  = Olimpo SA
-OU = OlimpoDev
-CN = *.olimpo.test
-
-[req_ext]
-subjectAltName = @alt_names
-
-[v3_ca]
-subjectAltName = @alt_names
-
-[alt_names]
-DNS.1 = *.olimpo.test
-DNS.2 = olimpo.test
-```
-
-Execution of the command using the configuration file:
+To count how many TCP connections are currently established on port 80:
 
 ```
-sudo openssl req -x509 -nodes -days 825 -newkey rsa:2048 \
-  -keyout /etc/ssl/private/olimpo.test.key \
-  -out /etc/ssl/certs/olimpo.test.crt \
-  -config olimpo.cnf
+sudo ss -tan state established '( sport = :80 or dport = :80 )' | tail -n +2 | wc -l
 ```
 
-<img width="1110" height="398" alt="Screenshot 2026-12-04 095948" src="https://github.com/user-attachments/assets/0d48502c-5dde-4ab9-a3c0-66a1eb549fea" />
+* **Observed result:** The command returns `0`, indicating that there are no active HTTP sessions held with clients at the exact moment of the query.
 
-### 2.3. Verification of the Subject Alternative Name (SAN)
-Before associating the certificate with Apache, its contents are inspected to confirm that the SAN entries were recorded correctly:
+<img width="1109" height="68" alt="Screenshot 2026-12-08 200404" src="https://github.com/user-attachments/assets/1ea2230a-c10a-490c-b6fc-699aa1b45543" />
 
-```
-openssl x509 -in /etc/ssl/certs/olimpo.test.crt -noout -text | grep -A 2 "Subject Alternative Name"
-```
+### 1.3. CPU and Memory Usage by Apache
 
-<img width="1107" height="102" alt="Screenshot 2026-12-04 100021" src="https://github.com/user-attachments/assets/e5dc1476-99c7-4434-8113-2bd5b72f2dbb" />
-
----
-
-## 3. Securing Key Files
-
-To protect the private key against unauthorized access, restrictive ownership and permissions are set for both the private key and the public certificate:
+To monitor in real time the resources consumed exclusively by the web server processes (running under the `www-data` user):
 
 ```
-sudo chown root:ssl-cert /etc/ssl/private/olimpo.test.key
-sudo chmod 640 /etc/ssl/private/olimpo.test.key
-sudo chown root:root /etc/ssl/certs/olimpo.test.crt
-sudo chmod 644 /etc/ssl/certs/olimpo.test.crt
+top -u www-data
 ```
 
----
+* **Observed result:** Active `apache2` processes (PID 3055 and 3056) and `htcacheclean` (PID 2456) are displayed, showing `0.0%` CPU usage while idle and memory consumption between `1.8%` and `2.3%`.
 
-## 4. Configuring Apache to Use SSL and HTTP → HTTPS Redirection
+<img width="1116" height="611" alt="Screenshot 2026-12-08 200420" src="https://github.com/user-attachments/assets/555495e6-6514-42e7-b1bd-0741fd5d30ba" />
 
-Secure configuration files are created for port `443` (`apolo.olimpo.test.ssl.conf` and `atenea.olimpo.test.ssl.conf`), enabling `SSLEngine on`, linking the `/etc/ssl/certs/olimpo.test.crt` and `/etc/ssl/private/olimpo.test.key` files, and enforcing `SSLRequireSSL` in their root directories.
+### 1.4. Server Error Count (5xx)
 
-Likewise, the port `80` VirtualHosts (`apolo.olimpo.test.conf` and `atenea.olimpo.test.conf`) are modified by adding the `Redirect / https://<domain>/` directive to automatically redirect all unencrypted HTTP traffic to HTTPS.
-
-Next, the `ssl` module is enabled, the new secure sites are activated, the Apache syntax is verified, and the service is reloaded:
+To check whether any internal server errors (`500`–`599`) have occurred in the access log:
 
 ```
-sudo a2enmod ssl
-sudo a2ensite apolo.olimpo.test.ssl.conf
-sudo a2ensite atenea.olimpo.test.ssl.conf
-sudo apache2ctl configtest
-sudo systemctl reload apache2
+sudo grep " 5[0-9][0-9] " /var/log/apache2/apolo.olimpo.test.access.log | wc -l
 ```
 
-<img width="1109" height="273" alt="Screenshot 2026-12-04 102150" src="https://github.com/user-attachments/assets/e08fa001-f200-4f33-b713-ed5ffb922051" />
+* **Observed result:** The counter outputs `1` match (due to the string `549`, which corresponds to the response byte size of `/favicon.ico` rather than an HTTP status code, as verified in section 2.3).
 
----
+<img width="1105" height="61" alt="Screenshot 2026-12-08 200451" src="https://github.com/user-attachments/assets/a7ec02e4-db49-48fc-9750-d18677e48737" />
 
-## 5. Verification of Secure Access in the Browser
+### 1.5. Real-Time Traffic Monitoring with `apachetop`
 
-When accessing both websites via the browser (both by typing `https://` directly and by entering via `http://` and checking the automatic redirection), the expected warning (`NET::ERR_CERT_AUTHORITY_INVALID`) is displayed as it is a self-signed certificate not issued by a trusted public Certificate Authority, confirming that the server delivers the certificate correctly.
+To observe live statistics of requests per second, bandwidth usage, and response code distribution:
 
-### 5.1. Access to `https://apolo.olimpo.test`
+```
+apachetop -f /var/log/apache2/apolo.olimpo.test.access.log
+```
 
-<img width="1919" height="1079" alt="Screenshot 2026-12-05 175415" src="https://github.com/user-attachments/assets/9711d08b-b311-41e9-9d5c-3f6b404c13a0" />
+* **Observed result:** The interactive `apachetop` dashboard displays cumulative counters (`All`) and per-interval metrics (`R 1s`) broken down by `2xx`, `3xx`, `4xx`, and `5xx` status codes.
 
-### 5.2. Access to `https://atenea.olimpo.test`
+<img width="1127" height="635" alt="Screenshot 2026-12-08 200601" src="https://github.com/user-attachments/assets/828a7543-da84-4619-83a7-ba6cea9e9ee2" />
 
-<img width="1919" height="1079" alt="Screenshot 2026-12-05 175410" src="https://github.com/user-attachments/assets/baef7d6f-40ac-4bd1-a56b-d749662dab81" />
+## 2. Apache Log Supervision
+
+### 2.1. Real-Time Access Log (`access.log`)
+
+Using `tail -f`, incoming requests to the VirtualHost are monitored live:
+
+```
+sudo tail -f /var/log/apache2/apolo.olimpo.test.access.log
+```
+
+* **Observed result:** Two entries originating from the host IP `192.168.57.1` using the Opera browser are visible: a `GET / HTTP/1.1` request with status `200` (307 bytes) and a `GET /favicon.ico HTTP/1.1` request with status `404` (549 bytes).
+
+<img width="1109" height="133" alt="Screenshot 2026-12-08 201253" src="https://github.com/user-attachments/assets/00f339f2-dc06-46fe-82a6-a04bc0ab81f4" />
+
+### 2.2. Real-Time Error Log (`error.log`)
+
+Similarly, the site-specific error log file is monitored:
+
+```
+sudo tail -f /var/log/apache2/apolo.olimpo.test.error.log
+```
+
+* **Observed result:** The log remains empty, confirming that there are no configuration errors or runtime failures in Apache.
+
+<img width="1104" height="73" alt="Screenshot 2026-12-08 201317" src="https://github.com/user-attachments/assets/b78e87fd-77e1-4212-a5a3-48697b11672d" />
+
+### 2.3. Pattern Filtering with `grep`
+
+When running the search for strings matching `5[0-9][0-9]` on the access log:
+
+```
+sudo grep " 5[0-9][0-9] " /var/log/apache2/apolo.olimpo.test.access.log
+```
+
+* **Observed result:** The log line for the `/favicon.ico` request is returned. Even though the HTTP status code was `404`, the pattern matches the response size field (`549` bytes), highlighting the importance of inspecting the full log entry or using `awk '{print $9}'` to strictly isolate the status code.
+
+<img width="1108" height="99" alt="Screenshot 2026-12-08 201341" src="https://github.com/user-attachments/assets/7733086d-8fb9-4cfd-a9a7-db1460731618" />
+
+## 3. Configuration and Testing of the `status` Module
+
+### 3.1. Enabling and Configuring the Module
+
+1. The Apache `status` module is enabled:
+   ```
+   sudo a2enmod status
+   ```
+2. The `<Location "/server-status">` directive is added inside `/etc/apache2/sites-available/apolo.olimpo.test.conf` with the `Require local` restriction, and the service is restarted (`sudo systemctl restart apache2`).
+
+### 3.2. Troubleshooting (Local DNS Resolution)
+
+When performing the initial check from the `mercurio` machine itself, `curl` returns a name resolution error because it cannot resolve the `apolo.olimpo.test` host:
+
+```
+curl http://apolo.olimpo.test/server-status?auto
+```
+
+* **Issue:** `curl: (6) Could not resolve host: apolo.olimpo.test`.
+* **Solution applied:** The corresponding entry is added to `/etc/hosts` (`127.0.0.1 apolo.olimpo.test`) to enable local domain resolution.
+
+<img width="722" height="123" alt="Screenshot 2026-12-08 201706" src="https://github.com/user-attachments/assets/050eea9f-873b-4330-9829-e975d83d59e0" />
+
+### 3.3. Final Verification of `server-status`
+
+Once local name resolution is configured, the automated query to the status endpoint is repeated:
+
+```
+curl http://apolo.olimpo.test/server-status?auto
+```
+
+* **Observed result:** Apache responds properly, displaying internal server metrics (`Apache/2.4.71 (Debian)`, MPM `event`), uptime (`ServerUptime`), system load (`Load1: 0.01`), requests per second (`ReqPerSec`), worker states (`BusyWorkers: 1`, `IdleWorkers: 49`), and the visual process map (`Scoreboard`).
+
+<img width="1658" height="760" alt="Screenshot 2026-12-08 201831" src="https://github.com/user-attachments/assets/2ea06504-b44b-4614-81f3-4271128c441d" />
