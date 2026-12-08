@@ -60,3 +60,7 @@ sudo systemctl reload apache2
 sudo a2enmod ssl
 sudo a2ensite atenea.olimpo.test.ssl.conf
 sudo systemctl reload apache2
+
+sudo apt install apachetop
+
+sudo apt install curl
